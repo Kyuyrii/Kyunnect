@@ -1,41 +1,36 @@
 #!/usr/bin/env python3
-# Kyunnect PyQt6
+# Kyunnect PySide6
 
 import os
 import sys
 import time
+import json
 import locale
+import tomllib
 import glob as globmod
 import subprocess
 import threading
 from pathlib import Path
 
-from PyQt6.QtCore import Qt, pyqtSignal, QObject, QSettings, QSize
-from PyQt6.QtGui import QIcon, QPixmap, QFont
-from PyQt6.QtWidgets import (
+from PySide6.QtCore import Qt, Signal, QObject, QSize
+from PySide6.QtGui import QIcon, QPixmap, QFont
+from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QListWidget, QListWidgetItem, QPushButton, QComboBox,
     QCheckBox, QSplitter, QStackedWidget, QScrollArea,
     QSizePolicy,
 )
 
-try:
-    import tomlkit
-except ImportError:
-    print("tomlkit not found.")
-    sys.exit(1)
-
-__version__ = "2.0"
+__version__ = "3.0"
 APP_ID = "io.github.kyuyrii.kyunnect"
 
 # ---------- Directories ----------
 if os.environ.get("XDG_CONFIG_HOME"):
-    kyunnect_config_dir = Path(os.environ["XDG_CONFIG_HOME"]) / "Kyunnect"
+    xdg_config_dir = Path(os.environ["XDG_CONFIG_HOME"])
 else:
-    kyunnect_config_dir = Path.home() / ".config" / "Kyunnect"
+    xdg_config_dir = Path.home() / ".config"
 
-kyunnect_translation_dir = kyunnect_config_dir / "translation"
-kyunnect_settings_file = kyunnect_config_dir / "kyunnect-settings.toml"
+kyunnect_settings_file = xdg_config_dir / "kyunnect-settings.toml"
 
 # ---------- Visible plugs allowlist ----------
 VISIBLE_PLUGS = [
@@ -85,6 +80,34 @@ PLUG_ICONS = {
     "x11": "video-display",
 }
 
+# ---------- TOML Helper ----------
+def dump_toml(data: dict, file_obj) -> None:
+    lines = []
+
+    def format_val(val) -> str:
+        if isinstance(val, bool):
+            return "true" if val else "false"
+        if isinstance(val, (int, float)):
+            return str(val)
+        if isinstance(val, str):
+            return json.dumps(val, ensure_ascii=False)
+        if isinstance(val, list):
+            return f"[{', '.join(format_val(v) for v in val)}]"
+        raise TypeError(f"Unsupported type: {type(val)}")
+
+    for k, v in data.items():
+        if not isinstance(v, dict):
+            lines.append(f"{k} = {format_val(v)}")
+
+    for section, content in data.items():
+        if isinstance(content, dict):
+            if lines:
+                lines.append("")
+            lines.append(f"[{section}]")
+            for k, v in content.items():
+                lines.append(f"{k} = {format_val(v)}")
+
+    file_obj.write("\n".join(lines) + "\n")
 
 # ---------- Translations ----------
 try:
@@ -104,7 +127,6 @@ def load_translations():
     search_dirs = [
         app_dir / "translation",
         Path(sys.argv[0]).resolve().parent / "translation",
-        kyunnect_translation_dir,
     ]
     if "XDG_DATA_DIRS" in os.environ:
         for p in os.environ["XDG_DATA_DIRS"].split(":"):
@@ -122,8 +144,8 @@ def load_translations():
                 code = toml_file.stem.replace("kyunnect-translation-", "")
                 if code in seen:
                     continue
-                with open(toml_file, "r", encoding="utf-8") as f:
-                    data = tomlkit.load(f)
+                with open(toml_file, "rb") as f:
+                    data = tomllib.load(f)
                 translations[code] = data
                 name = data.get("language_name", code)
                 languages.append((name, code))
@@ -136,7 +158,6 @@ def load_translations():
 
 available_translations, available_languages = load_translations()
 
-
 def tr(key, **kwargs):
     if LANG in available_translations:
         s = available_translations[LANG].get(key)
@@ -148,36 +169,29 @@ def tr(key, **kwargs):
                 return s
     return key
 
-
 def load_settings():
     try:
         if kyunnect_settings_file.is_file():
-            with open(kyunnect_settings_file, "r", encoding="utf-8") as f:
-                return dict(tomlkit.load(f))
+            with open(kyunnect_settings_file, "rb") as f:
+                return tomllib.load(f)
     except Exception as e:
         print(f"[Kyunnect]: failed to load settings: {e}")
     return {}
-
 
 def save_settings(updates):
     try:
         data = load_settings()
         data.update(updates)
-        doc = tomlkit.document()
-        for k, v in data.items():
-            doc[k] = v
         with open(kyunnect_settings_file, "w", encoding="utf-8") as f:
-            tomlkit.dump(doc, f)
+            dump_toml(data, f)
     except Exception as e:
         print(f"[Kyunnect]: failed to save settings: {e}")
-
 
 _settings = load_settings()
 if _settings.get("language") in available_translations:
     LANG = _settings["language"]
 elif LANG not in available_translations:
     LANG = "en_US"
-
 
 # ---------- Snap data ----------
 def get_app_info():
@@ -219,7 +233,6 @@ def get_app_info():
     except (FileNotFoundError, subprocess.CalledProcessError):
         return []
 
-
 def get_plug_status(app_name):
     status = {}
     try:
@@ -244,12 +257,10 @@ def get_plug_status(app_name):
         pass
     return status
 
-
 # ---------- Caching ----------
 _cache = {}
 _cache_time = {}
 CACHE_TTL = 3.0
-
 
 def _cached(key, func, *args):
     now = time.monotonic()
@@ -260,19 +271,15 @@ def _cached(key, func, *args):
     _cache_time[key] = now
     return value
 
-
 def get_app_info_cached():
     return _cached(("app_info",), get_app_info)
-
 
 def get_plug_status_cached(app_name):
     return _cached(("plug_status", app_name), get_plug_status, app_name)
 
-
 def invalidate_cache():
     _cache.clear()
     _cache_time.clear()
-
 
 def get_plug_description(plug):
     key = "PLUG_" + plug.upper().replace("-", "_")
@@ -281,15 +288,12 @@ def get_plug_description(plug):
         return translated
     return plug
 
-
 def get_plug_icon(plug):
     return PLUG_ICONS.get(plug, "application-x-executable")
 
-
 # ---------- Async pkexec ----------
 class _Bridge(QObject):
-    done = pyqtSignal(bool)
-
+    done = Signal(bool)
 
 def run_pkexec_commands(commands, bridge):
     def worker():
@@ -308,7 +312,6 @@ def run_pkexec_commands(commands, bridge):
             bridge.done.emit(False)
     t = threading.Thread(target=worker, daemon=True)
     t.start()
-
 
 # ---------- Helpers ----------
 def make_icon_widget(icon_spec, size=20):
@@ -332,7 +335,6 @@ def make_icon_widget(icon_spec, size=20):
         lbl.setText("?")
     return lbl
 
-
 def make_sidebar_row(app_name, icon_spec):
     widget = QWidget()
     hbox = QHBoxLayout(widget)
@@ -344,7 +346,6 @@ def make_sidebar_row(app_name, icon_spec):
     hbox.addWidget(label, 1)
     return widget
 
-
 def make_global_sidebar_row():
     widget = QWidget()
     hbox = QHBoxLayout(widget)
@@ -355,7 +356,6 @@ def make_global_sidebar_row():
     label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
     hbox.addWidget(label, 1)
     return widget
-
 
 def make_plug_row(plug, description, is_connected):
     widget = QWidget()
@@ -380,10 +380,9 @@ def make_plug_row(plug, description, is_connected):
     widget.switch = switch
     return widget
 
-
 # ---------- Sidebar ----------
 class Sidebar(QScrollArea):
-    selection_changed = pyqtSignal(str)
+    selection_changed = Signal(str)
 
     def __init__(self):
         super().__init__()
@@ -436,10 +435,9 @@ class Sidebar(QScrollArea):
             if app_name:
                 self.selection_changed.emit(app_name)
 
-
 # ---------- Detail panel ----------
 class DetailPanel(QWidget):
-    state_changed = pyqtSignal()
+    state_changed = Signal()
 
     def __init__(self):
         super().__init__()
@@ -600,7 +598,6 @@ class DetailPanel(QWidget):
                     commands.append(["snap", action, f"{self.app_name}:{row['plug']}"])
         return commands
 
-
 # ---------- Main window ----------
 class KyunnectWindow(QMainWindow):
     def __init__(self):
@@ -681,13 +678,10 @@ class KyunnectWindow(QMainWindow):
 
         self.splitter.setSizes([260, 640])
 
-        self._qsettings = QSettings("Kyunnect")
-        saved_sizes = self._qsettings.value("splitterSizes")
-        if saved_sizes:
+        saved_sizes = _settings.get("splitter_sizes")
+        if isinstance(saved_sizes, list) and len(saved_sizes) == 2:
             try:
-                sizes = [int(s) for s in saved_sizes]
-                if len(sizes) == 2:
-                    self.splitter.setSizes(sizes)
+                self.splitter.setSizes([int(s) for s in saved_sizes])
             except (TypeError, ValueError):
                 pass
 
@@ -716,8 +710,8 @@ class KyunnectWindow(QMainWindow):
             "window_width": self._saved_width,
             "window_height": self._saved_height,
             "window_maximized": self.isMaximized(),
+            "splitter_sizes": self.splitter.sizes(),
         })
-        self._qsettings.setValue("splitterSizes", self.splitter.sizes())
         event.accept()
 
     def _update_toolbar_visibility(self):
@@ -767,10 +761,9 @@ class KyunnectWindow(QMainWindow):
         else:
             self._update_apply_sensitivity()
 
-
 # ---------- Main ----------
 def main():
-    kyunnect_config_dir.mkdir(parents=True, exist_ok=True)
+    xdg_config_dir.mkdir(parents=True, exist_ok=True)
 
     app = QApplication(sys.argv)
     app.setApplicationName(tr("APP_NAME"))
@@ -778,7 +771,6 @@ def main():
 
     win = KyunnectWindow()
     return app.exec()
-
 
 if __name__ == "__main__":
     sys.exit(main())
