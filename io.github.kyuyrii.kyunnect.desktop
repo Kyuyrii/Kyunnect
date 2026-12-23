@@ -2,12 +2,12 @@
 Name=Kyunnect
 Exec=kyunnect
 Icon=/snap/snapd/current/usr/share/snapd/snapcraft-logo-bird.svg
-StartupWMClass=kyunnect
+StartupWMClass=io.github.kyuyrii.kyunnect
 Categories=Utility;
 Keywords=snap;sandbox;plug;interface;
 Type=Application
-StartupNotify=false
+StartupNotify=true
 Terminal=false
-Comment=A Snap plug manager
-Comment[pt_BR]=Um gerenciador de plugs do Snap
-Comment[es_ES]=Un gestor de plugs de Snap
+Comment=A Snapd plug manager
+Comment[pt_BR]=Um gerenciador de plugs do Snapd
+Comment[es_ES]=Un gestor de plugs de Snapd
